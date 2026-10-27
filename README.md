@@ -1,6 +1,7 @@
 # sentry_ws：Odin 建图、选点与比赛导航
 
-本工作空间提供底盘与云台控制、裁判通信、自瞄、Nav2 和比赛行为树。当前使用 Odin 设备完成原生建图与重定位，主机完成点云适配、地形处理及导航。适配源码位于 `src/odin_integration`，三个 ROS 包名保持原样。
+本工作空间提供底盘与云台控制、裁判通信、自瞄、Nav2 和比赛27UL_Sentry_pb_omni_pid_pursuit_controller
+行为树。当前使用 Odin 设备完成原生建图与重定位，主机完成点云适配、地形处理及导航。适配源码位于 `src/odin_integration`，三个 ROS 包名保持原样。
 
 当前正式地图为 `maps/field_v2_20261024`，其 `native.bin`、`navigation_ground_continuous/navigation.yaml` 与 `waypoints.yaml` 成套使用。
 
