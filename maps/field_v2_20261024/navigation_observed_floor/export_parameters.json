@@ -1,0 +1,14 @@
+{
+  "source": "../native.ply",
+  "native_map": "../native.bin",
+  "seed_ground_xyz": [
+    0,
+    0,
+    -0.43
+  ],
+  "resolution_m": 0.05,
+  "ground_mode": "flat",
+  "static_ground_support": 1,
+  "static_obstacle_support": 8,
+  "physical_validation": "pending"
+}

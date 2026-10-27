@@ -16,3 +16,6 @@ src/_*
 /scripts/real_acceptance/results/
 /scripts/real_acceptance/maps/
 .DS_Store
+
+# Original local Odin 3D source; unified source lives in src/odin_integration.
+/src/odin_3d_test/

@@ -1,0 +1,26 @@
+{
+  "navigation": {
+    "offline_path_found": false,
+    "sample_start": [
+      -0.7455,
+      1.2867
+    ],
+    "sample_goal": [
+      -9.0,
+      6.0
+    ],
+    "path_length_m": null
+  },
+  "navigation_observed_floor": {
+    "offline_path_found": true,
+    "sample_start": [
+      -0.7455,
+      1.2867
+    ],
+    "sample_goal": [
+      -9.0,
+      6.0
+    ],
+    "path_length_m": 10.677564927611035
+  }
+}

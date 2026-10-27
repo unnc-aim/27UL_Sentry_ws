@@ -1,0 +1,23 @@
+{
+  "changed_regions": 323,
+  "changed_cells": 1295,
+  "filled_area_m2": 3.2375,
+  "max_width_height_m": 0.2,
+  "obstacle_cells": 5112,
+  "obstacles_unchanged": true,
+  "origin_and_resolution_unchanged": true,
+  "original_counts": {
+    "0": 5112,
+    "205": 956941,
+    "254": 77133
+  },
+  "new_counts": {
+    "0": 5112,
+    "205": 955646,
+    "254": 78428
+  },
+  "applied_at": "2026-10-26T15:19:45.514090+08:00",
+  "backup": "/home/soyo/odin_3d_maps/field_v2_20261024/navigation_ground_continuous/backup_before_gap20_20261026",
+  "method": "Existing flat-floor exporter; enclosed 8-connected gaps up to 0.20 m in width and height",
+  "source": "/home/soyo/odin_3d_maps/field_v2_20261024/navigation_ground_continuous/source_map.ply"
+}

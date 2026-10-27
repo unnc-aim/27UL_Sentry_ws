@@ -1,0 +1,5 @@
+*.bin
+*.ply
+terrain.csv
+*.log
+**/backup*/

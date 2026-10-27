@@ -1,0 +1,17 @@
+{
+  "navigation": {
+    "free_cells": 34285,
+    "occupied_cells": 5112,
+    "unknown_cells": 999789,
+    "robot_clearance_m": 0.05,
+    "robot_connected_center_area_m2": 0
+  },
+  "navigation_observed_floor": {
+    "free_cells": 74459,
+    "occupied_cells": 5112,
+    "unknown_cells": 959615,
+    "robot_clearance_m": 0.6264982043070835,
+    "robot_connected_center_area_m2": 55.7075
+  },
+  "occupied_cells_changed": 0
+}

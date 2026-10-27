@@ -1,0 +1,21 @@
+{
+  "native_bytes": 444356391,
+  "resolution_m": 0.05,
+  "width": 943,
+  "height": 1102,
+  "origin": [
+    -28.5952,
+    -24.1222,
+    0.0
+  ],
+  "free_m2": 85.7125,
+  "occupied_m2": 12.780000000000001,
+  "seed_ground_xyz": [
+    0,
+    0,
+    -0.43
+  ],
+  "seed_source": "startup origin and current approximate mount height",
+  "physical_validation": "pending",
+  "points": 1888296
+}
