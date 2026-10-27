@@ -59,3 +59,7 @@
 [submodule "src/behavior"]
 	path = src/behavior
 	url = git@github.com:unnc-aim/27UL_Sentry_behavior.git
+[submodule "src/odin_navigation"]
+	path = src/odin_integration
+	url = https://github.com/unnc-aim/27UL_Sentry_odin1_slam_test.git
+	branch = migration/sentry-workspace
