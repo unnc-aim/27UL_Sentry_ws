@@ -16,3 +16,12 @@ src/_*
 /scripts/real_acceptance/results/
 /scripts/real_acceptance/maps/
 .DS_Store
+
+# Local diagnostics, raw maps, experimental packages, and agent/editor dirs.
+/diagnostics/
+/maps/
+/src/odin_3d_test/
+.cursor/
+.codex/
+.agents/
+.aws/
