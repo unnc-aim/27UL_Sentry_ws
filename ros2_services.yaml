@@ -46,6 +46,7 @@ workspaces:
           - CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
           - AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
           - CPUAffinity=0
+          - Restart=always
         launch_command: ros2 launch soem_bringup bringup.launch.py
 
       # - unit_name: ros2-sentry-controller.service
