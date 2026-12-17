@@ -71,7 +71,7 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
 source /opt/ros/humble/setup.bash
 source ~/sentry_ws/install/setup.bash
 
-# 将 <map_name> 替换为地图名，例如 field_20261216
+# 将 <map_name> 替换为地图名，例如 field_20261217
 ros2 run nav2_map_server map_saver_cli \
   -f ~/sentry_ws/src/pb2025_sentry_nav/pb2025_nav_bringup/map/reality/<map_name>
 ```
@@ -94,11 +94,12 @@ source ~/sentry_ws/install/setup.bash
 
 ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
   slam:=False \
-  world:=field_20261212 \
+  world:=field_20261217 \
   use_robot_state_pub:=True
 ```
 
 - 默认启用 **`correlative_2d`** 启动区确定性重定位（依据 `/referee/parsed/common/self_color` 自动选择红/蓝出生点区域，360° 全向匹配 + 防 180° 翻转校验，通常数秒内锁定 AMCL）。
+- 当前 `field_20261217` 蓝方默认重生点已设为 `(-0.83, -1.69, yaw=-1.35)`（历史地图 `field_20261212` 仍保留在 `map/reality/` 中可随时通过 `world:=field_20261212` 切回）。
 - 启动无桌面/SSH 远程测试时可加 `use_rviz:=False`。
 
 ### 4.2 非出生点/无裁判测试时的重定位选项
@@ -107,8 +108,8 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
 - **方法 B**：启动时手动指定区域中心和搜索半径：
   ```bash
   ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-    slam:=False world:=field_20261212 use_robot_state_pub:=True \
-    use_referee_color:=False initial_pose_x:=0.78 initial_pose_y:=-3.34 \
+    slam:=False world:=field_20261217 use_robot_state_pub:=True \
+    use_referee_color:=False initial_pose_x:=-0.83 initial_pose_y:=-1.69 \
     zone_half_x:=2.0 zone_half_y:=2.0
   ```
 - **正式比赛多边形启动区**：可传 `starting_zones_file:=/path/to/starting-zones.json`（与 RMSim 同格式）。
@@ -120,10 +121,10 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
 rviz2 -d ~/sentry_ws/install/pb2025_nav_bringup/share/pb2025_nav_bringup/rviz/nav2_default_view.rviz
 
 # 导航期间开启 2.2 rad/s 小陀螺（想更快可改 3.0）
-ros2 topic pub --once /cmd_spin example_interfaces/msg/Float32 "{data: 2.2}"
+ros2 topic pub --once -w 1 /cmd_spin example_interfaces/msg/Float32 "{data: 2.2}"
 
 # 关闭导航小陀螺
-ros2 topic pub --once /cmd_spin example_interfaces/msg/Float32 "{data: 0.0}"
+ros2 topic pub --once -w 1 /cmd_spin example_interfaces/msg/Float32 "{data: 0.0}"
 ```
 
 ### 4.4 切换回历史导航参数（随时可回退）
@@ -131,12 +132,12 @@ ros2 topic pub --once /cmd_spin example_interfaces/msg/Float32 "{data: 0.0}"
 ```bash
 # 3.0 m/s 原快速版（OmniPidPursuitController）
 ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  slam:=False world:=field_20261212 use_robot_state_pub:=True \
+  slam:=False world:=field_20261217 use_robot_state_pub:=True \
   params_file:=/home/soyo/sentry_ws/install/pb2025_nav_bringup/share/pb2025_nav_bringup/config/reality/nav2_params_fast_3p0.yaml
 
 # 1.0 m/s 原低速保守版
 ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  slam:=False world:=field_20261212 use_robot_state_pub:=True \
+  slam:=False world:=field_20261217 use_robot_state_pub:=True \
   params_file:=/home/soyo/sentry_ws/install/pb2025_nav_bringup/share/pb2025_nav_bringup/config/reality/nav2_params.yaml
 ```
 
