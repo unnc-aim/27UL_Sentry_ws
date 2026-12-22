@@ -606,6 +606,27 @@ bool MincoMpcController::buildReferenceFromOptPath(
 
   current_traj_time += control_delay;
 
+  // Prevent cold-start deadzone deadlock: a fifth-order trajectory starts with
+  // v(0)=a(0)=0, so pure spatial nearest-point lookup can leave |u| below the
+  // velocity deadzone indefinitely when starting from rest.
+  const double max_traj_time = static_cast<double>(n_cmds - 1) * planner_dt;
+  const double dist_to_end =
+    std::hypot(cmds.back().position.x - curr.x, cmds.back().position.y - curr.y);
+  if (std::hypot(curr.vx, curr.vy) < 0.15 && dist_to_end > 0.15) {
+    const double scan_limit = std::min(max_traj_time, current_traj_time + 0.30);
+    double t_scan = current_traj_time;
+    while (t_scan <= scan_limit + 1e-9) {
+      const size_t idx = std::min(
+        n_cmds - 1,
+        static_cast<size_t>(std::max(0.0, std::floor(t_scan / planner_dt))));
+      if (std::hypot(cmds[idx].velocity.x, cmds[idx].velocity.y) >= 0.12) {
+        current_traj_time = t_scan;
+        break;
+      }
+      t_scan += planner_dt;
+    }
+  }
+
   const int N = mpc_config_.horizon + int(mpc_config_.path_aligned_tracking);
   const double mpc_dt = mpc_config_.dt;
   out_ref.clear();
