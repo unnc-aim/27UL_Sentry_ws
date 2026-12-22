@@ -117,7 +117,7 @@ private:
     VecDf & init_ts,
     VecDf & local_vmaxs) const;
 
-  bool validateTrajectory(const traj_opt::Trajectory & traj, const Eigen::Vector3d & expected_end_pos);
+  bool validateTrajectory(traj_opt::Trajectory & traj, const Eigen::Vector3d & expected_end_pos);
 
   bool optimizeYaw(const Eigen::Matrix3d & start_state,
     const traj_opt::Trajectory & pos_traj,

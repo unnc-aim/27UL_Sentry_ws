@@ -1674,16 +1674,43 @@ bool MincoPlanner::optimizeYaw(const Eigen::Matrix3d & start_state,
 // 5) Helpers / callbacks / getters
 // -----------------------------------------------------------------------------
 
+namespace {
+
+void scaleTrajectoryTime(traj_opt::Trajectory & traj, double alpha)
+{
+  traj_opt::Trajectory scaled;
+  scaled.start_WT = traj.start_WT;
+  scaled.reserve(traj.getPieceNum());
+  for (const auto & p : traj) {
+    const int D = p.getDegree();
+    Eigen::MatrixXd c = p.getCoeffMat();
+    double inv_pow = 1.0;
+    for (int i = D; i >= 0; --i) {
+      c.col(i) *= inv_pow;
+      inv_pow /= alpha;
+    }
+    scaled.emplace_back(p.getDuration() * alpha, c);
+  }
+  traj = std::move(scaled);
+}
+
+}  // namespace
+
 bool MincoPlanner::validateTrajectory(
-  const traj_opt::Trajectory & traj, const Eigen::Vector3d & expected_end_pos)
+  traj_opt::Trajectory & traj, const Eigen::Vector3d & expected_end_pos)
 {
   last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
   constexpr double kDt = 0.05;
-  constexpr double kSevereScale = 1.2;
+  constexpr double kVelSevereScale = 1.2;
+  constexpr double kAccSevereScale = 1.25;
+  constexpr double kTargetScale = 1.15;
+  constexpr double kMaxTimeStretch = 2.2;
 
   const double dur = traj.getTotalDuration();
   if (!(std::isfinite(dur) && dur > 1e-6)) {
-    std::cout << YELLOW << "[MincoPlanner] validateTrajectory: invalid duration." << RESET << std::endl;
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 1000,
+      "[MincoPlanner] validateTrajectory: invalid duration (dur=%.4f).", dur);
     last_validation_failure_reason_ = "OPTIMIZER_FAILED";
     return false;
   }
@@ -1691,53 +1718,91 @@ bool MincoPlanner::validateTrajectory(
   const double vmax = minco_config.max_vel;
   const double amax = minco_config.max_acc;
   if (!(std::isfinite(vmax) && std::isfinite(amax) && vmax > 1e-6 && amax > 1e-6)) {
-    std::cout << YELLOW << "[MincoPlanner] validateTrajectory: invalid vmax/amax config." << RESET
-              << std::endl;
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 1000,
+      "[MincoPlanner] validateTrajectory: invalid vmax/amax config (vmax=%.3f, amax=%.3f).",
+      vmax, amax);
     last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
     return false;
   }
 
-  const double vmax_severe = kSevereScale * vmax;
-  const double amax_severe = kSevereScale * amax;
+  const double vmax_severe = kVelSevereScale * vmax;
+  const double amax_severe = kAccSevereScale * amax;
 
-  // 1) Dynamic feasibility (severe violation gate).
-  for (double t = 0.0; t <= dur; t += kDt) {
+  // 1) Dynamic feasibility scan (including exact endpoint t = dur).
+  double max_v = 0.0;
+  double max_a = 0.0;
+  auto sample_dyn = [&](double t) -> bool {
     const Eigen::Vector3d v = traj.getVel(t);
     const Eigen::Vector3d a = traj.getAcc(t);
     if (!(v.allFinite() && a.allFinite())) {
-      std::cout << YELLOW << "[MincoPlanner] validateTrajectory: non-finite v/a." << RESET << std::endl;
+      RCLCPP_WARN_THROTTLE(
+        logger_, *clock_, 1000,
+        "[MincoPlanner] validateTrajectory: non-finite v/a at t=%.2f/%.2fs.", t, dur);
       last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
       return false;
     }
-    if (v.norm() > vmax_severe || a.norm() > amax_severe) {
-      std::cout << YELLOW << "[MincoPlanner] validateTrajectory: severe dynamics violation."
-                << " |v|=" << v.norm() << " (limit=" << vmax_severe << ")"
-                << ", |a|=" << a.norm() << " (limit=" << amax_severe << ")" << RESET << std::endl;
+    max_v = std::max(max_v, v.norm());
+    max_a = std::max(max_a, a.norm());
+    return true;
+  };
+  for (double t = 0.0; t < dur; t += kDt) {
+    if (!sample_dyn(t)) {
+      return false;
+    }
+  }
+  if (!sample_dyn(dur)) {
+    return false;
+  }
+
+  if (max_v > vmax_severe || max_a > amax_severe) {
+    const double alpha_v = (max_v > vmax_severe) ? (max_v / (kTargetScale * vmax)) : 1.0;
+    const double alpha_a = (max_a > amax_severe) ? std::sqrt(max_a / (kTargetScale * amax)) : 1.0;
+    const double alpha = std::max(alpha_v, alpha_a);
+    if (std::isfinite(alpha) && alpha > 1.0 && alpha <= kMaxTimeStretch) {
+      scaleTrajectoryTime(traj, alpha);
+      RCLCPP_INFO_THROTTLE(
+        logger_, *clock_, 1000,
+        "[MincoPlanner] Time-stretched candidate trajectory by %.2fx "
+        "(peak |v|=%.2f->%.2f, |a|=%.2f->%.2f, dur=%.2f->%.2fs)",
+        alpha, max_v, max_v / alpha, max_a, max_a / (alpha * alpha), dur, traj.getTotalDuration());
+    } else {
+      RCLCPP_WARN_THROTTLE(
+        logger_, *clock_, 1000,
+        "[MincoPlanner] validateTrajectory: severe dynamics violation "
+        "|v|=%.2f (lim=%.2f) |a|=%.2f (lim=%.2f) stretch=%.2f",
+        max_v, vmax_severe, max_a, amax_severe, alpha);
       last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
       return false;
     }
   }
 
   // 2) Goal reachability.
-  const Eigen::Vector3d end_pos = traj.getPos(dur);
+  const double final_dur = traj.getTotalDuration();
+  const Eigen::Vector3d end_pos = traj.getPos(final_dur);
   if (!end_pos.allFinite()) {
-    std::cout << YELLOW << "[MincoPlanner] validateTrajectory: non-finite end position." << RESET
-              << std::endl;
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 1000,
+      "[MincoPlanner] validateTrajectory: non-finite end position.");
     last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
     return false;
   }
 
   const double goal_err = (end_pos - expected_end_pos).norm();
   if (!(std::isfinite(goal_err) && goal_err <= traj_goal_tolerance_)) {
-    std::cout << YELLOW << "[MincoPlanner] validateTrajectory: goal not reached. err=" << goal_err
-              << " tol=" << traj_goal_tolerance_ << RESET << std::endl;
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 1000,
+      "[MincoPlanner] validateTrajectory: goal not reached. err=%.3f tol=%.3f",
+      goal_err, traj_goal_tolerance_);
     last_validation_failure_reason_ = "KINEMATIC_VIOLATION";
     return false;
   }
 
   // 3) Collision safety.
   if (!checkCollision(traj)) {
-    std::cout << YELLOW << "[MincoPlanner] validateTrajectory: collision detected." << RESET << std::endl;
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 1000,
+      "[MincoPlanner] validateTrajectory: collision detected.");
     last_validation_failure_reason_ = "COLLISION";
     return false;
   }
