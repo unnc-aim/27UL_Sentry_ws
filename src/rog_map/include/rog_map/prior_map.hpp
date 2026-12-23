@@ -54,6 +54,12 @@ void transformPriorMapPoint(
 bool initializePriorMapTransformOnce(
   PriorMapData & prior_map, const PriorMapTransform2D & transform);
 
+bool updatePriorMapTransform(
+  PriorMapData & prior_map,
+  const PriorMapTransform2D & transform,
+  double pos_tolerance = 0.03,
+  double yaw_tolerance = 0.02);
+
 bool refreshPriorMapProjectionCache(PriorMapData & prior_map,
   int min_global_x,
   int min_global_y,

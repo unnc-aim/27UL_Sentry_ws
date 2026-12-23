@@ -220,6 +220,17 @@ std::vector<Eigen::Vector3d> LocalPathProcessor::extractLocalPath(
     }
   }
 
+  if (local_segment.size() < 2U) {
+    const Eigen::Vector3d goal_pt(
+      global_path.back().pose.position.x, global_path.back().pose.position.y, 0.0);
+    if ((goal_pt - cur_pos).head<2>().norm() > 1e-3) {
+      local_segment.clear();
+      local_segment.push_back(cur_pos);
+      local_segment.push_back(goal_pt);
+      global_start_index = global_path.size() - 2U;
+    }
+  }
+
   return local_segment;
 }
 

@@ -68,6 +68,7 @@ public:
   bool checkGoalReached(const geometry_msgs::msg::PoseStamped & current_pose,
     const geometry_msgs::msg::PoseStamped & goal) const;
   bool consumePendingGoal(geometry_msgs::msg::PoseStamped & goal_out);
+  bool isMultiWaypointNearFinish() const;
   void cancelGoal();
   Eigen::Vector3d getCurrentSpeed() const;
   double getCurrentYawFromOdom() const;
@@ -207,6 +208,14 @@ private:
   std::vector<geometry_msgs::msg::PoseStamped> latest_global_path_;
   nav_msgs::msg::Odometry latest_odom_;
   geometry_msgs::msg::PoseStamped pending_goal_;
+  std::vector<geometry_msgs::msg::PoseStamped> pending_waypoints_;
+  std::vector<geometry_msgs::msg::PoseStamped> active_waypoints_;
+  std::vector<size_t> active_waypoint_path_indices_;
+  size_t active_waypoint_cursor_{0U};
+  double last_create_plan_time_{0.0};
+  uint64_t pending_route_version_{0U};
+  uint64_t active_route_version_{0U};
+  uint64_t built_route_version_{0U};
 
   bool has_last_traj_ = false;
   bool has_last_yaw_traj_ = false;
@@ -219,8 +228,8 @@ private:
   std::atomic_bool soft_replan_requested_{false};
   std::atomic_bool active_{false};
 
-  std::mutex path_mutex_;
-  std::mutex goal_mutex_;
+  mutable std::mutex path_mutex_;
+  mutable std::mutex goal_mutex_;
   std::mutex perf_mutex_;
   mutable std::mutex odom_mutex_;
   mutable std::mutex mutex_;

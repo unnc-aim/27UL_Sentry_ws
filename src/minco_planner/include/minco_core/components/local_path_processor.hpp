@@ -31,6 +31,12 @@ public:
 
   void resetProgress();
 
+  size_t lastStartIndex() const
+  {
+    std::lock_guard<std::mutex> lock(progress_mutex_);
+    return has_progress_ ? last_start_index_ : 0U;
+  }
+
   LocalPathSeed buildSeed(const std::vector<geometry_msgs::msg::PoseStamped> & global_path,
     const geometry_msgs::msg::PoseStamped & current_pose,
     const PlannerModeContext & mode_context) const;

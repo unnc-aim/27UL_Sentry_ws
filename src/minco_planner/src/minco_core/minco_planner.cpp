@@ -908,6 +908,7 @@ nav_msgs::msg::Path MincoPlanner::createPlan(
       planning_frame_.c_str());
     std::lock_guard<std::mutex> lk(goal_mutex_);
     has_pending_goal_ = false;
+    pending_waypoints_.clear();
     return path;
   }
 
@@ -919,8 +920,22 @@ nav_msgs::msg::Path MincoPlanner::createPlan(
 
   {
     std::lock_guard<std::mutex> lk(goal_mutex_);
+    const double now_s = clock_->now().seconds();
+    const bool chains_prev = !pending_waypoints_.empty() &&
+      (now_s - last_create_plan_time_) < 0.25 &&
+      std::hypot(
+        normalized_start.pose.position.x - pending_waypoints_.back().pose.position.x,
+        normalized_start.pose.position.y - pending_waypoints_.back().pose.position.y) < 0.05;
+    if (chains_prev) {
+      pending_waypoints_.push_back(normalized_goal);
+    } else {
+      pending_waypoints_.clear();
+      pending_waypoints_.push_back(normalized_goal);
+    }
     pending_goal_ = normalized_goal;
     has_pending_goal_ = true;
+    last_create_plan_time_ = now_s;
+    ++pending_route_version_;
   }
 
   return path;
@@ -945,6 +960,119 @@ bool MincoPlanner::PlanGlobalPath(
   if (!global_path_searcher_ || !mode_context_) {
     return false;
   }
+  std::vector<geometry_msgs::msg::PoseStamped> waypoints;
+  std::vector<size_t> wp_indices;
+  uint64_t route_ver = 0U;
+  uint64_t built_ver = 0U;
+  size_t cursor = 0U;
+  {
+    std::lock_guard<std::mutex> lk(goal_mutex_);
+    waypoints = active_waypoints_;
+    wp_indices = active_waypoint_path_indices_;
+    route_ver = active_route_version_;
+    built_ver = built_route_version_;
+    cursor = active_waypoint_cursor_;
+  }
+
+  if (waypoints.size() > 1U) {
+    if (built_ver == route_ver && wp_indices.size() == waypoints.size()) {
+      std::vector<geometry_msgs::msg::PoseStamped> path_snap;
+      {
+        std::lock_guard<std::mutex> path_lock(path_mutex_);
+        path_snap = latest_global_path_;
+      }
+      if (path_snap.size() >= 2U) {
+        const size_t cur_idx = local_path_processor_ ? local_path_processor_->lastStartIndex() : 0U;
+        while (cursor + 1U < waypoints.size() && wp_indices[cursor] <= cur_idx + 2U) {
+          ++cursor;
+        }
+        {
+          std::lock_guard<std::mutex> lk(goal_mutex_);
+          if (active_route_version_ == route_ver) {
+            active_waypoint_cursor_ = std::max(active_waypoint_cursor_, cursor);
+            cursor = active_waypoint_cursor_;
+          }
+        }
+        bool upcoming_clear = isTrajSafe();
+        if (upcoming_clear) {
+          auto gq = mode_context_->globalQuery();
+          if (gq) {
+            double accum = 0.0;
+            const double check_dist = lookahead_dist_ + 2.0;
+            const size_t start_i = std::min(cur_idx, path_snap.size() - 1U);
+            for (size_t i = start_i; i < path_snap.size(); ++i) {
+              if (i > start_i) {
+                accum += std::hypot(
+                  path_snap[i].pose.position.x - path_snap[i - 1U].pose.position.x,
+                  path_snap[i].pose.position.y - path_snap[i - 1U].pose.position.y);
+              }
+              unsigned int mx = 0U, my = 0U;
+              if (gq->worldToMap(path_snap[i].pose.position.x, path_snap[i].pose.position.y, mx, my)) {
+                if (gq->value(mx, my) >= nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
+                  upcoming_clear = false;
+                  break;
+                }
+              }
+              if (accum >= check_dist) {
+                break;
+              }
+            }
+          }
+        }
+        if (upcoming_clear) {
+          record_search_time();
+          return true;
+        }
+      }
+    }
+
+    // Build or rebuild continuous multi-waypoint global path from current pose through remaining waypoints.
+    std::vector<geometry_msgs::msg::PoseStamped> combined;
+    std::vector<size_t> new_indices(waypoints.size(), 0U);
+    geometry_msgs::msg::PoseStamped seg_start = start;
+    auto cancel_cb = [this]() { return !active_.load(); };
+    for (size_t k = cursor; k < waypoints.size(); ++k) {
+      std::vector<geometry_msgs::msg::PoseStamped> seg_path;
+      if (!global_path_searcher_->plan(seg_start, waypoints[k], *mode_context_, cancel_cb, seg_path) ||
+          seg_path.empty()) {
+        RCLCPP_WARN(logger_,
+          "[MincoPlanner] Multi-waypoint chain failed at segment %zu/%zu (goal %.2f, %.2f)",
+          k + 1U, waypoints.size(), waypoints[k].pose.position.x, waypoints[k].pose.position.y);
+        record_search_time();
+        return false;
+      }
+      if (combined.empty()) {
+        combined.insert(combined.end(), seg_path.begin(), seg_path.end());
+      } else {
+        const size_t skip = (seg_path.size() > 1U) ? 1U : 0U;
+        combined.insert(combined.end(), seg_path.begin() + static_cast<long>(skip), seg_path.end());
+      }
+      new_indices[k] = combined.size() - 1U;
+      seg_start = waypoints[k];
+    }
+    record_search_time();
+    bool path_valid = false;
+    {
+      std::lock_guard<std::mutex> path_lock(path_mutex_);
+      latest_global_path_ = std::move(combined);
+      path_valid = latest_global_path_.size() >= 2U;
+    }
+    {
+      std::lock_guard<std::mutex> lk(goal_mutex_);
+      if (active_route_version_ == route_ver) {
+        active_waypoint_path_indices_ = std::move(new_indices);
+        built_route_version_ = route_ver;
+      }
+    }
+    if (local_path_processor_) {
+      local_path_processor_->resetProgress();
+    }
+    RCLCPP_INFO(logger_,
+      "[MincoPlanner] Built continuous multi-waypoint path: %zu waypoints (from #%zu), route_ver=%lu",
+      waypoints.size(), cursor + 1U, static_cast<unsigned long>(route_ver));
+    return path_valid;
+  }
+
   std::vector<geometry_msgs::msg::PoseStamped> planned_path;
   if (!global_path_searcher_->plan(
         start, goal, *mode_context_, [this]() { return !active_.load(); }, planned_path)) {
@@ -1141,8 +1269,9 @@ bool MincoPlanner::ReplanLocal(const geometry_msgs::msg::PoseStamped & current_p
   const double v_reachable = std::sqrt(std::max(0.0, v_curr * v_curr + 2.0 * amax * local_length));
   double end_speed = std::min(global_vmax, v_reachable);
 
+  const double a_goal_brake = 0.45 * amax;
   const double dist_to_goal = (end_state.col(0) - global_goal).head<2>().norm();
-  const double brake_trigger_dist = global_vmax * global_vmax / (2.0 * amax);
+  const double brake_trigger_dist = global_vmax * global_vmax / (2.0 * a_goal_brake) + 0.20;
   // The straight-line distance is a lower bound on path length, so only inspect
   // the global path suffix after entering the full-speed braking range.
   if (dist_to_goal < brake_trigger_dist) {
@@ -1152,7 +1281,8 @@ bool MincoPlanner::ReplanLocal(const geometry_msgs::msg::PoseStamped & current_p
       const auto & p1 = global_path_snapshot[i].pose.position;
       remaining_length += std::hypot(p1.x - p0.x, p1.y - p0.y);
     }
-    const double v_brake = std::sqrt(std::max(0.0, 2.0 * amax * remaining_length));
+    const double v_brake =
+      std::sqrt(std::max(0.0, 2.0 * a_goal_brake * std::max(0.0, remaining_length - 0.15)));
     end_speed = std::min(end_speed, v_brake);
   }
   end_state.col(1) = tangent * end_speed;
@@ -1173,6 +1303,14 @@ bool MincoPlanner::ReplanLocal(const geometry_msgs::msg::PoseStamped & current_p
       init_ps,
       init_ts,
       local_vmaxs);
+
+    if (!seed.local_end_is_goal) {
+      const double capped_end_speed = std::min(end_speed, local_vmaxs(N - 1));
+      if (capped_end_speed < end_speed) {
+        end_speed = capped_end_speed;
+        end_state.col(1) = tangent * end_speed;
+      }
+    }
 
     minco_optimizer_->setInitPsAndTs(init_ps, init_ts);
   }
@@ -1408,7 +1546,99 @@ void MincoPlanner::PTAllocation(const std::vector<Eigen::Vector3d> & sparse_path
       minco_config.min_turn_vel,
       minco_config.decay_power);
   }
-  utils::VelPropogation(seg_len, amax, local_vmax_vec);
+  // Clearance-aware circumcircle + 2-step curvature speed limit.
+  const double v_curv_floor = std::min(0.85, global_vmax);
+  constexpr double kEsdfNarrow = 0.60;
+  constexpr double kEsdfOpen = 0.95;
+  constexpr double kAlatNarrow = 1.55;
+  constexpr double kAlatOpen = 4.0;
+  auto calc_curv = [](const Eigen::Vector3d & p_prev,
+                      const Eigen::Vector3d & p_curr,
+                      const Eigen::Vector3d & p_next) -> double {
+    const Eigen::Vector2d d1 = (p_curr - p_prev).head<2>();
+    const Eigen::Vector2d d2 = (p_next - p_curr).head<2>();
+    const double l1 = d1.norm();
+    const double l2 = d2.norm();
+    if (l1 <= 1e-4 || l2 <= 1e-4) {
+      return 0.0;
+    }
+    const double l12 = (d1 + d2).norm();
+    if (l12 <= 1e-4) {
+      return (d1.dot(d2) < 0.0) ? 100.0 : 0.0;
+    }
+    const double cross = std::abs(d1.x() * d2.y() - d1.y() * d2.x());
+    return 2.0 * cross / (l1 * l2 * l12);
+  };
+  for (int v = 1; v < N; ++v) {
+    const size_t vi = static_cast<size_t>(v);
+    const double k1 = calc_curv(sparse_path[vi - 1U], sparse_path[vi], sparse_path[vi + 1U]);
+    double k2 = 0.0;
+    if (v >= 2 && v + 2 <= N) {
+      k2 = calc_curv(sparse_path[vi - 2U], sparse_path[vi], sparse_path[vi + 2U]);
+    }
+    const double kappa = std::max(k1, k2);
+    const double esdf_d = getEsdfDistance(sparse_path[vi]);
+    double a_lat = kAlatOpen;
+    if (std::isfinite(esdf_d)) {
+      if (esdf_d <= kEsdfNarrow) {
+        a_lat = kAlatNarrow;
+      } else if (esdf_d < kEsdfOpen) {
+        const double alpha = (esdf_d - kEsdfNarrow) / (kEsdfOpen - kEsdfNarrow);
+        a_lat = kAlatNarrow + alpha * (kAlatOpen - kAlatNarrow);
+      }
+    }
+    const double v_curv =
+      std::clamp(std::sqrt(a_lat / std::max(kappa, 1e-4)), v_curv_floor, global_vmax);
+    local_vmax_vec[vi - 1U] = std::min(local_vmax_vec[vi - 1U], v_curv);
+    local_vmax_vec[vi] = std::min(local_vmax_vec[vi], v_curv);
+  }
+
+  // Asymmetric velocity propagation: conservative braking with lead distance, full acceleration.
+  const double a_brake = 0.70 * amax;
+  const double a_goal_brake = 0.45 * amax;
+  if (std::isfinite(terminal_speed) && terminal_speed >= 0.0 && terminal_speed < global_vmax) {
+    if (terminal_speed <= 0.15) {
+      for (int i = 0; i < N; ++i) {
+        const size_t idx = static_cast<size_t>(i);
+        const double d_start = remain_after[idx] + seg_len[idx];
+        double v_goal_cap = std::sqrt(
+          terminal_speed * terminal_speed + 2.0 * a_goal_brake * std::max(0.0, d_start - 0.15));
+        if (d_start > 0.08) {
+          v_goal_cap = std::max(v_goal_cap, 0.35);
+        }
+        local_vmax_vec[idx] = std::min(local_vmax_vec[idx], v_goal_cap);
+      }
+    } else {
+      const size_t last = static_cast<size_t>(N - 1);
+      const double l_eff_end = std::max(0.0, seg_len[last] - 0.12 * terminal_speed);
+      const double v_end_cap = std::sqrt(terminal_speed * terminal_speed + 2.0 * a_brake * l_eff_end);
+      local_vmax_vec[last] = std::min(local_vmax_vec[last], v_end_cap);
+    }
+  }
+  for (int i = N - 2; i >= 0; --i) {
+    const size_t idx = static_cast<size_t>(i);
+    const double v_next = local_vmax_vec[idx + 1U];
+    const double l_eff = std::max(0.0, seg_len[idx] - 0.12 * v_next);
+    const double v_cap = std::sqrt(v_next * v_next + 2.0 * a_brake * l_eff);
+    local_vmax_vec[idx] = std::min(local_vmax_vec[idx], v_cap);
+  }
+  for (int i = 1; i < N; ++i) {
+    const size_t idx = static_cast<size_t>(i);
+    const double v_prev = local_vmax_vec[idx - 1U];
+    const double v_cap = std::sqrt(v_prev * v_prev + 2.0 * amax * seg_len[idx - 1U]);
+    local_vmax_vec[idx] = std::min(local_vmax_vec[idx], v_cap);
+  }
+  // Enforce physical braking feasibility floor from current speed so HOT_START replans stay feasible.
+  double v_feas = start_state.col(1).head<2>().norm();
+  if (!std::isfinite(v_feas) || v_feas < 0.0) {
+    v_feas = 0.0;
+  }
+  v_feas = std::min(v_feas, global_vmax);
+  for (int i = 0; i < N && v_feas > 1e-3; ++i) {
+    const size_t idx = static_cast<size_t>(i);
+    local_vmax_vec[idx] = std::max(local_vmax_vec[idx], v_feas);
+    v_feas = std::sqrt(std::max(0.0, v_feas * v_feas - 2.0 * amax * seg_len[idx]));
+  }
   for (int i = 0; i < N; ++i) {
     local_vmaxs(i) = local_vmax_vec[static_cast<size_t>(i)];
   }
@@ -1994,9 +2224,40 @@ bool MincoPlanner::consumePendingGoal(geometry_msgs::msg::PoseStamped & goal_out
   if (!has_pending_goal_) {
     return false;
   }
+  if ((clock_->now().seconds() - last_create_plan_time_) < 0.03) {
+    return false;
+  }
+  active_waypoints_ = pending_waypoints_;
+  active_waypoint_cursor_ = 0U;
+  active_waypoint_path_indices_.clear();
+  active_route_version_ = pending_route_version_;
   goal_out = pending_goal_;
   has_pending_goal_ = false;
   return true;
+}
+
+bool MincoPlanner::isMultiWaypointNearFinish() const
+{
+  size_t wp_count = 0U;
+  size_t cursor = 0U;
+  {
+    std::lock_guard<std::mutex> lk(goal_mutex_);
+    wp_count = active_waypoints_.size();
+    cursor = active_waypoint_cursor_;
+  }
+  if (wp_count <= 1U) {
+    return true;
+  }
+  if (cursor + 1U >= wp_count) {
+    return true;
+  }
+  size_t path_size = 0U;
+  {
+    std::lock_guard<std::mutex> path_lock(path_mutex_);
+    path_size = latest_global_path_.size();
+  }
+  const size_t cur_idx = local_path_processor_ ? local_path_processor_->lastStartIndex() : 0U;
+  return path_size > 0U && (cur_idx + 15U >= path_size);
 }
 
 void MincoPlanner::cancelGoal()
@@ -2004,6 +2265,10 @@ void MincoPlanner::cancelGoal()
   soft_replan_requested_.store(false);
   std::lock_guard<std::mutex> lk(goal_mutex_);
   has_pending_goal_ = false;
+  pending_waypoints_.clear();
+  active_waypoints_.clear();
+  active_waypoint_path_indices_.clear();
+  active_waypoint_cursor_ = 0U;
   if (fsm_) {
     fsm_->cancelGoal();
   }
@@ -2108,7 +2373,7 @@ bool MincoPlanner::checkGoalReached(const geometry_msgs::msg::PoseStamped & curr
   const double dx = current_pose.pose.position.x - goal.pose.position.x;
   const double dy = current_pose.pose.position.y - goal.pose.position.y;
   const double dist = std::hypot(dx, dy);
-  return std::isfinite(dist) && dist <= traj_goal_tolerance_;
+  return std::isfinite(dist) && dist <= traj_goal_tolerance_ && isMultiWaypointNearFinish();
 }
 
 Eigen::Vector3d MincoPlanner::getCurrentSpeed() const

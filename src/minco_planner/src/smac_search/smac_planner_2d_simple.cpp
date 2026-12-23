@@ -380,12 +380,8 @@ bool SmacPlanner2DSimple::createPath(const unsigned int & start_x,
       if (!relaxed_fallback) {
         return !isESDFCollision(mx, my);
       }
-      if (relaxed_min_esdf > 0.0) {
-        double dist = 0.0;
-        if (getESDFDistance(mx, my, dist) && dist < relaxed_min_esdf) {
-          return false;
-        }
-      }
+      // In relaxed fallback, LETHAL_OBSTACLE stays hard-blocked above; soft ESDF repulsion
+      // still guides A* without deadlocking on transient hits near distant waypoints.
       return true;
     };
 

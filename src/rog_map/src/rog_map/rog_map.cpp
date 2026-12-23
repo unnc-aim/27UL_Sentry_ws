@@ -580,12 +580,11 @@ void ROGMap::refreshLayers()
   }
 
   const bool prior_enabled = cfg_.prior_map_enable && prior_map_.loaded;
-  bool transform_initialized = false;
-  if (prior_enabled && !prior_map_.transform_ready) {
+  bool transform_updated = false;
+  if (prior_enabled) {
     PriorMapTransform2D prior_transform;
     if (getPriorMapTransform(prior_transform)) {
-      transform_initialized =
-        initializePriorMapTransformOnce(prior_map_, prior_transform);
+      transform_updated = updatePriorMapTransform(prior_map_, prior_transform);
     }
   }
 
@@ -609,12 +608,15 @@ void ROGMap::refreshLayers()
       prior_projection_mask_.assign(cell_count, 1U);
     }
   }
-  if (transform_initialized && prior_map_.projection_cache_ready) {
+  if (transform_updated && prior_map_.projection_cache_ready) {
     const auto occupied_count =
       std::count(prior_map_.cached_mask.begin(), prior_map_.cached_mask.end(), 0U);
-    std::cout << "[PriorMap] initialized local projection cache "
+    std::cout << "[PriorMap] refreshed local projection cache "
               << width << "x" << height << " at " << res
-              << " m/cell, occupied=" << occupied_count << std::endl;
+              << " m/cell, occupied=" << occupied_count
+              << ", tx=" << prior_map_.fixed_transform.tx
+              << ", ty=" << prior_map_.fixed_transform.ty
+              << ", yaw=" << prior_map_.fixed_transform.yaw << std::endl;
   }
 
   const bool fused_buffer_invalid =

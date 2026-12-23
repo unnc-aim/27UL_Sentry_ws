@@ -190,12 +190,12 @@ void MincoFsm::callMainFsmOnce()
     bool need_replan =
       planner_->isTrajectoryTimeExpired(now_s) || !planner_->isTrajSafe() || soft_replan;
 
-    // 2 Hz periodic refresh of both global path (dynamic costmap) and local MINCO trajectory.
+    // 4 Hz periodic refresh of both global path (dynamic costmap) and local MINCO trajectory.
     bool periodic_refresh = false;
     if (has_odom) {
       static double last_replan_time = 0.0;
       const double current_time = planner_->nowSeconds();
-      if (current_time - last_replan_time > 0.5) {
+      if (current_time - last_replan_time > 0.25) {
         need_replan = true;
         periodic_refresh = true;
         last_replan_time = current_time;
